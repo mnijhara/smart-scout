@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CheckCircle, Loader2 } from 'lucide-react';
 import { loadStripe } from '@stripe/stripe-js';
+import { idempotencyKeyFor, clearIdempotencyKey } from '../utils/idempotency';
 
 interface PricingProps {
   onPurchaseRequest: (credits: number, priceId: string, packageName: string) => void;
@@ -43,7 +44,7 @@ const Pricing: React.FC<PricingProps> = ({ onPurchaseRequest, onSignUpRequest, u
     try {
       const response = await fetch('/api/create-checkout-session', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKeyFor(`checkout:${priceId}`, { priceId, userId }) },
         body: JSON.stringify({
           priceId,
           userId,
@@ -56,6 +57,7 @@ const Pricing: React.FC<PricingProps> = ({ onPurchaseRequest, onSignUpRequest, u
       const stripeInstance = await stripe;
       
       if (stripeInstance && session.id) {
+        clearIdempotencyKey(`checkout:${priceId}`);
         const { error } = await (stripeInstance as any).redirectToCheckout({
           sessionId: session.id,
         });

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { generatePostingContent } from '../services/geminiService';
 import { PostingContent } from '../types';
+import { copyText } from '../utils/clipboard';
 
 interface PostingAssistantModalProps {
     jobDescription: string;
@@ -18,14 +19,16 @@ const jobPortals = [
 
 const CopyButton: React.FC<{ text: string }> = ({ text }) => {
     const [copied, setCopied] = useState(false);
-    const handleCopy = () => {
-        navigator.clipboard.writeText(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
+    const [copyFailed, setCopyFailed] = useState(false);
+    const handleCopy = async () => {
+        const ok = await copyText(text);
+        setCopied(ok);
+        setCopyFailed(!ok);
+        setTimeout(() => { setCopied(false); setCopyFailed(false); }, 2500);
     };
     return (
         <button onClick={handleCopy} className={`absolute top-2 right-2 px-2 py-1 text-xs font-bold rounded-md transition-all duration-200 ${copied ? 'bg-emerald-500 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}`}>
-            {copied ? 'Copied!' : 'Copy'}
+            {copied ? 'Copied!' : copyFailed ? 'Copy failed — select & copy manually' : 'Copy'}
         </button>
     );
 };

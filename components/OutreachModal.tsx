@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { generateOutreachEmail } from '../services/geminiService';
 import { ResumeAnalysis } from '../types';
 import { DUMMY_OUTREACH_EMAIL } from '../utils/demoData';
+import { copyText } from '../utils/clipboard';
 
 interface OutreachModalProps {
     jobDescription: string;
@@ -14,14 +15,16 @@ type OutreachEmail = { subject: string; body: string };
 
 const CopyButton: React.FC<{ text: string }> = ({ text }) => {
     const [copied, setCopied] = useState(false);
-    const handleCopy = () => {
-        navigator.clipboard.writeText(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
+    const [copyFailed, setCopyFailed] = useState(false);
+    const handleCopy = async () => {
+        const ok = await copyText(text);
+        setCopied(ok);
+        setCopyFailed(!ok);
+        setTimeout(() => { setCopied(false); setCopyFailed(false); }, 2500);
     };
     return (
         <button onClick={handleCopy} className={`absolute top-2 right-2 px-2 py-1 text-xs font-bold rounded-md transition-all duration-200 ${copied ? 'bg-emerald-500 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}`}>
-            {copied ? 'Copied!' : 'Copy'}
+            {copied ? 'Copied!' : copyFailed ? 'Copy failed — select & copy manually' : 'Copy'}
         </button>
     );
 };
@@ -96,7 +99,7 @@ const OutreachModal: React.FC<OutreachModalProps> = ({ jobDescription, candidate
                         <button 
                             onClick={() => {
                                 const text = encodeURIComponent(`Subject: ${emailContent.subject}\n\n${emailContent.body}`);
-                                window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank');
+                                window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank', 'noopener,noreferrer');
                             }}
                             className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold rounded-lg shadow-lg shadow-emerald-500/20 flex items-center gap-2"
                         >

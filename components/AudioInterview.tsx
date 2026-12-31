@@ -5,6 +5,7 @@ import { analyzeInterviewResponses, generateNextInterviewQuestion, transcribeAnd
 import { updateInterviewSession } from '../services/supabase';
 import jsPDF from 'jspdf';
 import { SelfieCapture } from './SelfieCapture';
+import { idempotencyKeyFor, clearIdempotencyKey } from '../utils/idempotency';
 
 interface AudioInterviewProps {
   session: InterviewSession;
@@ -383,20 +384,22 @@ const AudioInterview: React.FC<AudioInterviewProps> = ({ session, onComplete }) 
       // Send report to recruiter via email
       if (session.recruiterEmail) {
         try {
-          await fetch('/api/send-report', {
+          const reportPayload = {
+            recruiterEmail: session.recruiterEmail,
+            candidateName: report.candidateName,
+            overallScore: report.overallScore,
+            status: report.status,
+            reason: report.reason,
+            parameters: report.parameters,
+            responses: report.responses,
+            emailBody: session.emailBody
+          };
+          const reportRes = await fetch('/api/send-report', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              recruiterEmail: session.recruiterEmail,
-              candidateName: report.candidateName,
-              overallScore: report.overallScore,
-              status: report.status,
-              reason: report.reason,
-              parameters: report.parameters,
-              responses: report.responses,
-              emailBody: session.emailBody
-            })
+            headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKeyFor('send-report', reportPayload) },
+            body: JSON.stringify(reportPayload)
           });
+          if (reportRes.ok) clearIdempotencyKey('send-report');
         } catch (emailErr) {
           console.error('Failed to trigger email report:', emailErr);
         }

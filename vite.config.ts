@@ -27,23 +27,23 @@ export default defineConfig(({ mode }) => {
           output: {
             manualChunks(id) {
               if (id.includes('node_modules')) {
-                if (id.includes('react') || id.includes('scheduler')) {
-                  return 'vendor-react';
-                }
-                if (id.includes('firebase')) {
-                  return 'vendor-firebase';
-                }
-                if (id.includes('@google/genai')) {
-                  return 'vendor-genai';
-                }
-                if (id.includes('jspdf') || id.includes('html2canvas') || id.includes('dompurify')) {
-                  return 'vendor-pdf-export';
-                }
-                if (id.includes('pdfjs-dist') || id.includes('mammoth') || id.includes('jszip')) {
-                  return 'vendor-doc-parsers';
-                }
-                if (id.includes('lucide-react')) {
+                // Only pin the framework/icons every route shares. Heavy
+                // route-only libraries (Firebase, GenAI, jsPDF, document
+                // parsers) must follow the lazy route chunks: pinning them
+                // to named vendor chunks let Rollup place shared helpers in
+                // those chunks, which dragged e.g. the 624 kB PDF-export
+                // chunk into the landing page's modulepreload list.
+                // Note: 'lucide-react' contains 'react', so check it first
+                // and match React packages by path segment.
+                if (id.includes('/lucide-react/')) {
                   return 'vendor-icons';
+                }
+                if (
+                  id.includes('/react/') ||
+                  id.includes('/react-dom/') ||
+                  id.includes('/scheduler/')
+                ) {
+                  return 'vendor-react';
                 }
               }
             }

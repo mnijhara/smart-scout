@@ -15,8 +15,13 @@ assert.match(
 );
 assert.match(
   authSource,
-  /;\s*Path=\/;\s*Max-Age=\$\{SESSION_MAX_AGE\};\s*HttpOnly;\s*Secure;\s*SameSite=Lax`/,
+  /;\s*Path=\/;\s*Max-Age=\$\{SESSION_MAX_AGE\};\s*HttpOnly;\$\{secureCookie\?' Secure;':''\}\s*SameSite=Lax`/,
   'workspace session cookies must be HttpOnly, Secure, path-scoped, and SameSite=Lax',
+);
+assert.match(
+  authSource,
+  /const secureCookie=req\.secure\|\|forwardedProto==='https'\|\|!\(loopbackHost&&loopbackClient\);/,
+  'Secure must only be omitted for loopback host and client (local development)',
 );
 assert.match(
   authSource,

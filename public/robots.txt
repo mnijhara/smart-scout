@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /hire
+Disallow: /old
+Disallow: /api/
+
+Sitemap: https://smartscout.online/sitemap.xml

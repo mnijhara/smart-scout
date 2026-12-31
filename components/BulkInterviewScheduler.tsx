@@ -16,6 +16,7 @@ import {
   Brain
 } from 'lucide-react';
 import JSZip from 'jszip';
+import { idempotencyKeyFor, clearIdempotencyKey } from '../utils/idempotency';
 import { 
   extractTextFromFile, 
   extractCandidateDetails, 
@@ -235,17 +236,20 @@ ${company || 'Smart Scout Recruitment'}`;
         };
 
         // 3. Send Invitation
+        const invitationPayload = {
+          candidateEmail: candidate.email,
+          candidateName: candidate.name,
+          emailBody,
+          scheduledAt,
+          interviewLink
+        };
+        const inviteScope = `send-invitation:${candidate.email.toLowerCase()}`;
         const inviteRes = await fetch('/api/send-invitation', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            candidateEmail: candidate.email,
-            candidateName: candidate.name,
-            emailBody,
-            scheduledAt,
-            interviewLink
-          })
+          headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKeyFor(inviteScope, invitationPayload) },
+          body: JSON.stringify(invitationPayload)
         });
+        if (inviteRes.ok) clearIdempotencyKey(inviteScope);
 
         if (!inviteRes.ok) {
           const errorData = await inviteRes.json();
