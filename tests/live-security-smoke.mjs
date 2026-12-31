@@ -7,7 +7,7 @@ const requiredHeaders = {
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'SAMEORIGIN',
   'referrer-policy': 'strict-origin-when-cross-origin',
-  'permissions-policy': /camera=\(\), geolocation=\(\), payment=\(self\), microphone=\(\)/,
+  'permissions-policy': /camera=\(self\), geolocation=\(\), payment=\(self\), microphone=\(self\)/,
 };
 const headerFailures = [];
 for (const [name, expected] of Object.entries(requiredHeaders)) {

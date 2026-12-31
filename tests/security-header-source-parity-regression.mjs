@@ -8,7 +8,7 @@ const requiredHeaders = [
   ['X-Content-Type-Options', 'nosniff'],
   ['X-Frame-Options', 'SAMEORIGIN'],
   ['Referrer-Policy', 'strict-origin-when-cross-origin'],
-  ['Permissions-Policy', 'camera=(), geolocation=(), payment=(self), microphone=()'],
+  ['Permissions-Policy', 'camera=(self), geolocation=(), payment=(self), microphone=(self)'],
 ];
 
 for (const [name, value] of requiredHeaders) {

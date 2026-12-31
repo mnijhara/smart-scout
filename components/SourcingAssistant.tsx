@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Search, Copy, ExternalLink, Loader2 } from 'lucide-react';
 import { generateSourcingQueries } from '../services/geminiService';
+import { copyText } from '../utils/clipboard';
 
 interface SourcingAssistantProps {
   jobDescription: string;
@@ -22,8 +23,11 @@ const SourcingAssistant: React.FC<SourcingAssistantProps> = ({ jobDescription })
     }
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
+  const [copyStatus, setCopyStatus] = useState('');
+  const copyToClipboard = async (text: string) => {
+    const ok = await copyText(text);
+    setCopyStatus(ok ? 'Query copied.' : 'Copy failed — select the query and copy it manually.');
+    setTimeout(() => setCopyStatus(''), 3000);
   };
 
   return (
@@ -42,6 +46,7 @@ const SourcingAssistant: React.FC<SourcingAssistantProps> = ({ jobDescription })
         </button>
       </div>
 
+      {copyStatus && <p role="status" className="text-xs font-bold text-slate-400">{copyStatus}</p>}
       {queries.length > 0 && (
         <div className="space-y-3">
           {queries.map((query, index) => (

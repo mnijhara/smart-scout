@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ResumeAnalysis, ChatMessage } from '../types';
 import { startChatStream } from '../services/geminiService';
-import { marked } from 'marked';
+import { renderSafeMarkdown } from '../utils/safeMarkdown';
 
 interface ChatInterfaceProps {
   jobDescription: string;
@@ -74,7 +74,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ jobDescription, analysisR
   const suggestedQuestions = ["Compare top candidates", "Identify skill gaps", "Draft interview questions"];
 
   const renderMessageContent = (text: string) => {
-    return <div className="prose prose-invert prose-sm max-w-none leading-relaxed" dangerouslySetInnerHTML={{ __html: marked.parse(text) as string }} />;
+    return <div className="prose prose-invert prose-sm max-w-none leading-relaxed" dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(text) }} />;
   };
 
   return (

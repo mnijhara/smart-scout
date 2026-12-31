@@ -6,10 +6,13 @@ import { scrubPII } from "../utils/piiScrubber";
 import { removeFillerWords } from "../utils/fillerHandler";
 
 import * as pdfjs from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import mammoth from 'mammoth';
 
-// Set up PDF.js worker using unpkg for better compatibility with ESM
-pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+// Self-host the PDF.js worker from the installed pdfjs-dist version. Loading
+// it from a CDN is blocked by the production CSP (worker-src 'self') and
+// would let a third-party origin run code in the recruiting workspace.
+pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const MAX_RETRIES = 3;
 const INITIAL_BACKOFF = 1000;

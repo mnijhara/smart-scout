@@ -2,7 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { Calendar, Mail, User, FileText, CheckCircle, Loader2, Send, Clock, AlertCircle } from 'lucide-react';
 import { ResumeAnalysis, InterviewQuestion, InterviewSession, InterviewType } from '../types';
 import { generateInterviewQuestions, extractTextFromFile, extractCandidateDetails, extractJobDetails } from '../services/geminiService';
-import { generateICS, downloadFile } from '../src/lib/calendarUtils';
+import { generateICS, downloadFile, safeDownloadFilename } from '../src/lib/calendarUtils';
+import { idempotencyKeyFor, clearIdempotencyKey } from '../utils/idempotency';
+import { copyText } from '../utils/clipboard';
 
 interface InterviewSchedulerProps {
   candidate?: ResumeAnalysis | null;
@@ -223,19 +225,20 @@ ${manualCompany || 'Smart Scout Recruitment'}`;
     };
 
     setIsScheduling(true);
+    const invitationPayload = {
+      candidateEmail: activeEmail,
+      candidateName: activeName,
+      designation: manualDesignation,
+      company: manualCompany,
+      jd: activeJd,
+      emailBody: session.emailBody,
+      scheduledAt: startTime.toISOString(),
+      interviewLink
+    };
     fetch('/api/send-invitation', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        candidateEmail: activeEmail,
-        candidateName: activeName,
-        designation: manualDesignation,
-        company: manualCompany,
-        jd: activeJd,
-        emailBody: session.emailBody,
-        scheduledAt: startTime.toISOString(),
-        interviewLink
-      })
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKeyFor('send-invitation', invitationPayload) },
+      body: JSON.stringify(invitationPayload)
     })
       .then(async res => {
         const data = await res.json().catch(() => ({}));
@@ -243,8 +246,9 @@ ${manualCompany || 'Smart Scout Recruitment'}`;
         return data;
       })
       .then(() => {
+        clearIdempotencyKey('send-invitation');
         const ics = generateICS(activeName, recruiterEmail, startTime, activeEmail);
-        downloadFile(ics, `${activeName.replace(/\s+/g, '_')}_Interview.ics`, 'text/calendar');
+        downloadFile(ics, `${safeDownloadFilename(`${activeName}_Interview`)}.ics`, 'text/calendar');
         setIsSent(true);
         onSchedule(session);
         if (onClose) setTimeout(onClose, 2000);
@@ -271,12 +275,12 @@ ${manualCompany || 'Smart Scout Recruitment'}`;
           <div className="mt-8 flex flex-col items-center space-y-4">
             <div className="flex items-center space-x-2 bg-slate-950 p-3 rounded-xl border border-slate-800 w-full max-w-md shadow-inner">
               <input readOnly value={`https://smartscout.online/?interviewId=${sessionId}`} className="bg-transparent text-[10px] text-indigo-400 outline-none flex-1 px-2 font-mono" />
-              <button onClick={() => { navigator.clipboard.writeText(`https://smartscout.online/?interviewId=${sessionId}`); alert('Link copied to clipboard!'); }} className="p-2 hover:bg-slate-900 rounded-lg text-indigo-500 transition-colors" title="Copy Interview Link">
+              <button onClick={async () => { const ok = await copyText(`https://smartscout.online/?interviewId=${sessionId}`); alert(ok ? 'Link copied to clipboard!' : 'Copy failed — select the link and copy it manually.'); }} className="p-2 hover:bg-slate-900 rounded-lg text-indigo-500 transition-colors" title="Copy Interview Link">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10v-1M8 5h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3" /></svg>
               </button>
             </div>
             <div className="flex flex-col sm:flex-row gap-3 w-full max-w-md justify-center">
-              <button onClick={() => { const inviteText = encodeURIComponent(`Hi ${activeName}, you have been invited to complete your AI Audio Interview for the ${manualDesignation || 'position'} role at ${manualCompany || 'our company'}. Please click this link to verify your identity and start your interview: https://smartscout.online/?interviewId=${sessionId}`); window.open(`https://api.whatsapp.com/send?text=${inviteText}`, '_blank'); }} className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl transition-all border border-emerald-400/30 text-[10px] font-bold uppercase tracking-widest flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 w-full sm:w-auto">
+              <button onClick={() => { const inviteText = encodeURIComponent(`Hi ${activeName}, you have been invited to complete your AI Audio Interview for the ${manualDesignation || 'position'} role at ${manualCompany || 'our company'}. Please click this link to verify your identity and start your interview: https://smartscout.online/?interviewId=${sessionId}`); window.open(`https://api.whatsapp.com/send?text=${inviteText}`, '_blank', 'noopener,noreferrer'); }} className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl transition-all border border-emerald-400/30 text-[10px] font-bold uppercase tracking-widest flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 w-full sm:w-auto">
                 <span>Invite via WhatsApp</span>
               </button>
               <button onClick={() => setIsSent(false)} className="px-6 py-3 bg-slate-900 hover:bg-slate-800 text-slate-400 rounded-xl transition-all border border-slate-800 text-[10px] font-bold uppercase tracking-widest w-full sm:w-auto">Schedule Another</button>

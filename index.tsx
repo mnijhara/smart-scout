@@ -1,25 +1,81 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './App';
-import HiringLifecycleRelease from './components/HiringLifecycleRelease';
-import JDImportBridge from './components/JDImportBridge';
 import LandingPageRelease from './components/LandingPageRelease';
-import AuthGateRelease from './components/AuthGateRelease';
 import './hire-ui.css';
+
+// Route-level code splitting: the landing page is the only eager view.
+// Previously every visitor downloaded the legacy app, the hiring workspace,
+// Firebase Auth and the document parsers (several MB of JS, all module-
+// preloaded) before the marketing page could render. The workspace (/hire)
+// and legacy app (/old, candidate interview links) now load on demand.
+const App = React.lazy(() => import('./App'));
+const HiringLifecycleRelease = React.lazy(() => import('./components/HiringLifecycleRelease'));
+const JDImportBridge = React.lazy(() => import('./components/JDImportBridge'));
+const AuthGateRelease = React.lazy(() => import('./components/AuthGateRelease'));
+
+function RouteLoading() {
+  return (
+    <div role="status" aria-live="polite" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'system-ui, sans-serif', color: '#4b5563' }}>
+      Loading Smart Scout…
+    </div>
+  );
+}
+
+// A lazy chunk can fail after a deploy replaces hashed assets while a tab
+// holds the old shell. Offer a reload instead of a blank page.
+class RouteErrorBoundary extends React.Component<{ children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div role="alert" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', gap: '1rem', alignItems: 'center', justifyContent: 'center', fontFamily: 'system-ui, sans-serif', color: '#242424', padding: '1rem', textAlign: 'center' }}>
+        <p>This page could not be loaded. It may have been updated since you opened it.</p>
+        <button type="button" onClick={() => window.location.reload()} style={{ border: '1px solid #d1d5db', borderRadius: '0.5rem', background: '#fff', padding: '0.625rem 1rem', fontWeight: 700, cursor: 'pointer' }}>
+          Reload page
+        </button>
+      </div>
+    );
+  }
+}
+
+function hasInterviewLink(): boolean {
+  // Interview invitations link to https://smartscout.online/?interviewId=…
+  // (see InterviewScheduler / BulkInterviewScheduler). Those candidates must
+  // reach the interview in App, not the marketing landing page.
+  const searchParams = new URLSearchParams(window.location.search);
+  const hash = window.location.hash;
+  const hashParams = new URLSearchParams(hash.includes('?') ? hash.substring(hash.indexOf('?') + 1) : '');
+  const interviewId = searchParams.get('interviewId') || hashParams.get('interviewId');
+  return Boolean(interviewId && interviewId.trim());
+}
 
 const container = document.getElementById('root');
 if (container) {
   const root = createRoot(container);
   const path = window.location.pathname.replace(/\/$/, '') || '/';
-  const publicHome = <LandingPageRelease onStart={() => window.location.assign('/hire')} />;
-  const lifecycle = (
-    <AuthGateRelease>
-      <>
-        <JDImportBridge />
-        <HiringLifecycleRelease onBack={() => window.location.assign('/')} />
-      </>
-    </AuthGateRelease>
+  let view: React.ReactNode;
+  if (path === '/old' || hasInterviewLink()) {
+    view = <App />;
+  } else if (path === '/hire') {
+    view = (
+      <AuthGateRelease>
+        <>
+          <JDImportBridge />
+          <HiringLifecycleRelease onBack={() => window.location.assign('/')} />
+        </>
+      </AuthGateRelease>
+    );
+  } else {
+    view = <LandingPageRelease onStart={() => window.location.assign('/hire')} />;
+  }
+  root.render(
+    <React.StrictMode>
+      <RouteErrorBoundary>
+        <React.Suspense fallback={<RouteLoading />}>{view}</React.Suspense>
+      </RouteErrorBoundary>
+    </React.StrictMode>,
   );
-  const view = path === '/old' ? <App /> : path === '/hire' ? lifecycle : publicHome;
-  root.render(<React.StrictMode>{view}</React.StrictMode>);
 }

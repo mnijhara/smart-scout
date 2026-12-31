@@ -5,7 +5,7 @@ import { generateComparisonReport, generateExportReport, generateInterviewPlaybo
 import SkeletonLoader from './SkeletonLoader';
 import AnalysisProgress from './AnalysisProgress';
 import OutreachModal from './OutreachModal';
-import { marked } from 'marked';
+import { renderSafeMarkdown } from '../utils/safeMarkdown';
 import { DUMMY_COMPARISON_REPORT } from '../utils/demoData';
 
 const Modal: React.FC<{ title: string; onClose: () => void; children: React.ReactNode; isDemo?: boolean; }> = ({ title, onClose, children, isDemo }) => {
@@ -276,7 +276,7 @@ const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({ results, isLoadin
             )}
 
             {playbook && <Modal title={`Interview Playbook: ${playbook.candidateName}`} onClose={() => setPlaybook(null)} isDemo={isDemo}><div className="space-y-6"><p className="text-slate-200">{playbook.strategy}</p></div></Modal>}
-            {modalContent && <Modal title={modalContent.title} onClose={() => setModalContent(null)} isDemo={isDemo}><div className="prose prose-invert prose-sm max-w-none text-slate-300" dangerouslySetInnerHTML={{ __html: marked.parse(modalContent.content) as string }} /></Modal>}
+            {modalContent && <Modal title={modalContent.title} onClose={() => setModalContent(null)} isDemo={isDemo}><div className="prose prose-invert prose-sm max-w-none text-slate-300" dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(modalContent.content) }} /></Modal>}
             {outreachCandidate && <OutreachModal jobDescription={jobDescription} candidate={outreachCandidate} onClose={() => setOutreachCandidate(null)} isDemo={isDemo} />}
         </div>
     );
