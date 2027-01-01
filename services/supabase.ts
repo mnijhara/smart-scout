@@ -98,6 +98,10 @@ export const supabase: any = {
 };
 
 export const updateUserCredits = async (credits: number) => {
+    // A balance can never be negative or non-finite; reject corrupt values
+    // (e.g. NaN from a malformed parameter) instead of writing them.
+    if (!Number.isFinite(credits) || credits < 0) return null;
+    credits = Math.floor(credits);
     if (!auth.currentUser) return null;
     try {
         await setDoc(doc(db, 'users', auth.currentUser.uid), { credits }, { merge: true });
@@ -109,6 +113,7 @@ export const updateUserCredits = async (credits: number) => {
 };
 
 export const addCreditsToUser = async (creditsToAdd: number): Promise<number | null> => {
+    if (!Number.isFinite(creditsToAdd) || creditsToAdd <= 0) return null;
     if (!auth.currentUser) return null;
     try {
         const userDoc = await getDoc(doc(db, 'users', auth.currentUser.uid));
