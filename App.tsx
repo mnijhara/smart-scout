@@ -98,29 +98,10 @@ const App: React.FC = () => {
     console.log(`Initiating purchase for ${packageName} (${credits} credits) with priceId ${priceId}`);
   };
 
-  // Handle Stripe Success/Cancel
-  useEffect(() => {
-    const searchParams = new URLSearchParams(window.location.search);
-    const paymentStatus = searchParams.get('payment');
-    const creditsToAdd = searchParams.get('credits');
-    const packageName = searchParams.get('package');
-
-    if (paymentStatus === 'success' && creditsToAdd && user) {
-      const numCredits = parseInt(creditsToAdd);
-      updateUserCredits((credits || 0) + numCredits).then(updated => {
-        if (updated !== null) setCredits(updated);
-        setShowSuccess({
-          title: 'Payment Successful!',
-          message: `Your purchase of ${packageName} was successful. ${numCredits} credits have been added to your account.`
-        });
-        // Clear URL params
-        window.history.replaceState({}, document.title, window.location.pathname);
-      });
-    } else if (paymentStatus === 'cancel') {
-      // Handle cancel if needed
-      window.history.replaceState({}, document.title, window.location.pathname);
-    }
-  }, [user, credits]);
+  // Stripe Checkout returns are handled in index.tsx (PaymentReturnNotice):
+  // the success_url redirect is not proof of payment, so no credits are
+  // ever granted or removed from URL parameters here. The server verifies
+  // the checkout session and crediting stays server-side.
 
   // Auth & Credits Effect
   useEffect(() => {

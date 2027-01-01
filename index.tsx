@@ -1,6 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import LandingPageRelease from './components/LandingPageRelease';
+import { parsePaymentReturn, stripPaymentParams, verifyPaymentReturn } from './utils/paymentReturn';
 import './hire-ui.css';
 
 // Route-level code splitting: the landing page is the only eager view.
@@ -52,6 +53,49 @@ function hasInterviewLink(): boolean {
   return Boolean(interviewId && interviewId.trim());
 }
 
+// Stripe Checkout returns to /?payment=success&session_id=… (or cancel).
+// The redirect itself proves nothing, so this only asks the server to
+// verify the session and reports the result; it never grants credits.
+function PaymentReturnNotice() {
+  const [notice, setNotice] = React.useState<string | null>(null);
+  const handledRef = React.useRef(false);
+  React.useEffect(() => {
+    if (handledRef.current) return;
+    handledRef.current = true;
+    const paymentReturn = parsePaymentReturn(window.location.search);
+    if (!paymentReturn) return;
+    window.history.replaceState(
+      {},
+      document.title,
+      `${window.location.pathname}${stripPaymentParams(window.location.search)}${window.location.hash}`,
+    );
+    if (paymentReturn.status === 'cancel') {
+      setNotice('Checkout cancelled — no payment was taken.');
+      return;
+    }
+    if (!paymentReturn.sessionId) return;
+    let cancelled = false;
+    verifyPaymentReturn((url) => fetch(url), paymentReturn.sessionId).then((verified) => {
+      if (cancelled) return;
+      if (verified?.paid) {
+        const pack = verified.packageName ? ` for ${verified.packageName}` : '';
+        const credits = verified.credits ? ` (${verified.credits} credits)` : '';
+        setNotice(`Payment confirmed${pack}${credits}. Your credit balance updates once the payment is reconciled; if it does not change shortly, contact support with your checkout reference.`);
+      } else {
+        setNotice('We could not verify this payment automatically. If you completed checkout, your balance will update once the payment is reconciled — please do not pay again.');
+      }
+    });
+    return () => { cancelled = true; };
+  }, []);
+  if (!notice) return null;
+  return (
+    <div role="status" style={{ position: 'fixed', left: '1rem', right: '1rem', bottom: '1rem', zIndex: 100000, maxWidth: '36rem', margin: '0 auto', background: '#111827', color: '#f9fafb', borderRadius: '0.75rem', padding: '0.875rem 1rem', fontFamily: 'system-ui, sans-serif', fontSize: '0.875rem', lineHeight: 1.5, boxShadow: '0 16px 40px rgba(0,0,0,.25)', display: 'flex', gap: '1rem', alignItems: 'flex-start' }}>
+      <span style={{ flex: 1 }}>{notice}</span>
+      <button type="button" aria-label="Dismiss payment notice" onClick={() => setNotice(null)} style={{ background: 'transparent', border: 0, color: 'inherit', fontWeight: 700, cursor: 'pointer', padding: 0 }}>×</button>
+    </div>
+  );
+}
+
 const container = document.getElementById('root');
 if (container) {
   const root = createRoot(container);
@@ -75,6 +119,7 @@ if (container) {
     <React.StrictMode>
       <RouteErrorBoundary>
         <React.Suspense fallback={<RouteLoading />}>{view}</React.Suspense>
+        <PaymentReturnNotice />
       </RouteErrorBoundary>
     </React.StrictMode>,
   );
