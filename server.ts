@@ -13,6 +13,7 @@ import { createControlPlaneRouter } from './services/recruiting/controlPlane.js'
 import { requireFirebaseAuth, requireWorkspaceAuth, authenticatedTenantId, workspaceSessionInfo } from './services/recruiting/firebaseAuth.js';
 import { createApiRateLimitMiddleware } from './services/recruiting/rateLimitMiddleware.js';
 import { checkRateLimit, scopedRateLimitKey } from './services/recruiting/rateLimit.js';
+import { PRICE_CATALOG, lookupPricePackage, checkoutSessionStatusView, createStripeWebhookHandler, createFirestoreCreditGranter, resolveFirestoreGrantConfig, expectedLivemodeFromStripeKey } from './services/billing/stripeWebhook.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -86,13 +87,15 @@ function isAllowedInterviewLink(value: unknown): boolean {
   return url.protocol === 'https:' && ['smartscout.online', 'www.smartscout.online'].includes(url.hostname);
 }
 
-const PRICE_CATALOG: Record<string, { env: string; credits: number; packageName: string }> = { price_solo_1: { env: 'STRIPE_PRICE_AUDIO_SOLO', credits: 10, packageName: 'Audio Interview Solo' }, price_pack_10: { env: 'STRIPE_PRICE_AUDIO_PACK_10', credits: 100, packageName: 'Audio Interview Pack' }, price_essentials: { env: 'STRIPE_PRICE_RECRUITER_ESSENTIALS', credits: 150, packageName: 'Recruiter Essentials' }, price_pro: { env: 'STRIPE_PRICE_TALENT_ACQUISITION_PRO', credits: 500, packageName: 'Talent Acquisition Pro' } };
 
 async function startServer() {
   const app = express(); const PORT = Number(process.env.PORT) || 3000; app.disable('x-powered-by'); app.set('trust proxy', 1);
   app.use((req, res, next) => { const suppliedRequestId = String(req.header('x-request-id') || '').trim(); const requestId = /^[A-Za-z0-9._:-]{1,128}$/.test(suppliedRequestId) ? suppliedRequestId : randomUUID(); res.setHeader('x-request-id', requestId); const started = Date.now(); res.on('finish', () => { if (req.path.startsWith('/api/')) console.log(JSON.stringify({ event: 'http_request', requestId, method: req.method, path: req.path, status: res.statusCode, durationMs: Date.now() - started })); }); next(); });
   app.use((_req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('X-Frame-Options', 'SAMEORIGIN'); res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin'); res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(), payment=(self), microphone=(self)'); res.setHeader('X-DNS-Prefetch-Control', 'off'); res.setHeader('X-Permitted-Cross-Domain-Policies', 'none'); if (process.env.NODE_ENV === 'production') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains'); if (process.env.NODE_ENV === 'production') res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https:; media-src 'self' data: blob:; font-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; script-src 'self' https://apis.google.com; worker-src 'self' blob:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://generativelanguage.googleapis.com https://api.openai.com https://api.anthropic.com; frame-src https://gen-lang-client-0431516636.firebaseapp.com; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"); next(); });
-  app.use((req, res, next) => { const configured = process.env.PUBLIC_BASE_URL?.replace(/\/$/, ''); const origin = String(req.headers.origin || '').replace(/\/$/, ''); if (configured && origin && origin !== configured && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return res.status(403).json({ error: 'Request origin is not allowed' }); next(); });
+  // The Stripe webhook is authenticated by signature over the raw body,
+  // not by browser origin (Stripe sends no Origin header), so it is exempt
+  // from the origin guard below.
+  app.use((req, res, next) => { const configured = process.env.PUBLIC_BASE_URL?.replace(/\/$/, ''); const origin = String(req.headers.origin || '').replace(/\/$/, ''); if (req.path.replace(/\/$/, '').toLowerCase() !== '/api/stripe/webhook' && configured && origin && origin !== configured && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return res.status(403).json({ error: 'Request origin is not allowed' }); next(); });
   // API responses carry candidate/workspace data, checkout state and AI
   // connection status: never let a browser or shared cache retain them.
   app.use('/api', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
@@ -106,6 +109,18 @@ async function startServer() {
   // gzip-inflated bodies) and the error handler below maps the overflow to
   // 413 JSON. Express routing is case-insensitive and tolerates a trailing
   // slash, so the path check normalizes both.
+  // Stripe webhook: signature verification needs the exact raw bytes, so
+  // this route uses express.raw and is registered BEFORE the JSON parser
+  // below (a parsed/re-serialized body would never verify). It is the only
+  // path that grants credits; see services/billing/stripeWebhook.ts.
+  const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
+  const firestoreGrantConfig = resolveFirestoreGrantConfig();
+  app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '256kb' }), createStripeWebhookHandler({
+    stripe,
+    webhookSecret: String(process.env.STRIPE_WEBHOOK_SECRET || '').trim(),
+    grantCredits: firestoreGrantConfig ? createFirestoreCreditGranter(firestoreGrantConfig) : null,
+    expectedLivemode: expectedLivemodeFromStripeKey(process.env.STRIPE_SECRET_KEY),
+  }));
   const documentIngestJson = express.json({ limit: '21mb' });
   const apiJson = express.json({ limit: '3mb' });
   app.use('/api', (req, res, next) => {
@@ -121,8 +136,8 @@ async function startServer() {
   app.use('/api/recruiting', requireWorkspaceAuth, rateLimitTenant, requireApiRateLimit, documentRouter);
   app.use('/api/recruiting', requireWorkspaceAuth, rateLimitTenant, requireApiRateLimit, browserSourceRouter);
   app.use('/api/control-plane', requireFirebaseAuth, rateLimitTenant, requireApiRateLimit, createControlPlaneRouter(tenantId));
-  const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null; const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
-  app.post('/api/create-checkout-session', requireWorkspaceAuth, rateLimitTenant, requireApiRateLimit, requireIpAbuseLimit(120, 60 * 60_000), async (req, res) => { if (!stripe) return res.status(500).json({ error: 'Stripe is not configured' }); const requestedKey = String(req.body?.priceId || '').trim(); const packageDef = PRICE_CATALOG[requestedKey]; if (!packageDef) return res.status(400).json({ error: 'Unknown pricing package' }); const actualPriceId = String(process.env[packageDef.env] || '').trim(); if (!actualPriceId) return res.status(503).json({ error: `Pricing package ${packageDef.packageName} is not configured on the server` }); const idempotencyKey = providerIdempotencyKey(req, res); if (idempotencyKey === null) return; const configuredOrigin = process.env.PUBLIC_BASE_URL?.replace(/\/$/, ''); if (!configuredOrigin || !/^https:\/\//i.test(configuredOrigin)) return res.status(500).json({ error: 'PUBLIC_BASE_URL must be configured with HTTPS for checkout' }); try { const session = await stripe.checkout.sessions.create({ payment_method_types: ['card'], line_items: [{ price: actualPriceId, quantity: 1 }], mode: 'payment', success_url: `${configuredOrigin}/?payment=success&session_id={CHECKOUT_SESSION_ID}`, cancel_url: `${configuredOrigin}/?payment=cancel`, metadata: { tenantId: tenantId(req), credits: String(packageDef.credits), packageName: packageDef.packageName, priceKey: requestedKey } }, idempotencyKey ? { idempotencyKey } : undefined); res.json({ id: session.id }); } catch (err: any) { console.error('Stripe Session Error:', err); res.status(500).json({ error: 'Unable to create checkout session' }); } });
+  const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
+  app.post('/api/create-checkout-session', requireWorkspaceAuth, rateLimitTenant, requireApiRateLimit, requireIpAbuseLimit(120, 60 * 60_000), async (req, res) => { if (!stripe) return res.status(500).json({ error: 'Stripe is not configured' }); if ((req as any).workspaceIdentity?.kind !== 'firebase') return res.status(401).json({ error: 'Sign in before purchasing credits' }); const requestedKey = String(req.body?.priceId || '').trim(); const packageDef = lookupPricePackage(PRICE_CATALOG, requestedKey); if (!packageDef) return res.status(400).json({ error: 'Unknown pricing package' }); const actualPriceId = String(process.env[packageDef.env] || '').trim(); if (!actualPriceId) return res.status(503).json({ error: `Pricing package ${packageDef.packageName} is not configured on the server` }); const idempotencyKey = providerIdempotencyKey(req, res); if (idempotencyKey === null) return; const configuredOrigin = process.env.PUBLIC_BASE_URL?.replace(/\/$/, ''); if (!configuredOrigin || !/^https:\/\//i.test(configuredOrigin)) return res.status(500).json({ error: 'PUBLIC_BASE_URL must be configured with HTTPS for checkout' }); try { const session = await stripe.checkout.sessions.create({ payment_method_types: ['card'], line_items: [{ price: actualPriceId, quantity: 1 }], mode: 'payment', success_url: `${configuredOrigin}/?payment=success&session_id={CHECKOUT_SESSION_ID}`, cancel_url: `${configuredOrigin}/?payment=cancel`, client_reference_id: tenantId(req), payment_intent_data: { metadata: { tenantId: tenantId(req), userId: tenantId(req), priceKey: requestedKey, packageName: packageDef.packageName } }, metadata: { tenantId: tenantId(req), userId: tenantId(req), credits: String(packageDef.credits), packageName: packageDef.packageName, priceKey: requestedKey } }, idempotencyKey ? { idempotencyKey } : undefined); res.json({ id: session.id }); } catch (err: any) { console.error('Stripe Session Error:', err); res.status(500).json({ error: 'Unable to create checkout session' }); } });
   app.get('/api/checkout/session-status', requireWorkspaceAuth, rateLimitTenant, requireApiRateLimit, async (req, res) => {
     if (!stripe) return res.status(500).json({ error: 'Stripe is not configured' });
     const sessionId = String(req.query.session_id || '').trim();
@@ -131,9 +146,10 @@ async function startServer() {
       const session = await stripe.checkout.sessions.retrieve(sessionId);
       const tenant = tenantId(req);
       if (String(session.metadata?.tenantId || '') !== tenant) return res.status(403).json({ error: 'Checkout session does not belong to this workspace' });
-      const paid = session.payment_status === 'paid';
-      const credits = paid ? Number(session.metadata?.credits || 0) : 0;
-      res.json({ paid, credits: Number.isFinite(credits) && credits > 0 ? credits : 0, packageName: session.metadata?.packageName || null });
+      // Catalog-backed view (see stripeWebhook.ts): metadata credits/package
+      // are never trusted, so the banner cannot promise more than the
+      // webhook grants; no_payment_required counts as paid, as it does there.
+      res.json(checkoutSessionStatusView(session));
     } catch (err: any) {
       console.error('Stripe Checkout Status Error:', err);
       res.status(400).json({ error: 'Unable to verify checkout session' });
@@ -147,9 +163,10 @@ async function startServer() {
       const session = await stripe.checkout.sessions.retrieve(sessionId);
       const tenant = tenantId(req);
       if (String(session.metadata?.tenantId || '') !== tenant) return res.status(403).json({ error: 'Checkout session does not belong to this workspace' });
-      const paid = session.payment_status === 'paid';
-      const credits = paid ? Number(session.metadata?.credits || 0) : 0;
-      res.json({ paid, credits: Number.isFinite(credits) && credits > 0 ? credits : 0, packageName: session.metadata?.packageName || null });
+      // Catalog-backed view (see stripeWebhook.ts): metadata credits/package
+      // are never trusted, so the banner cannot promise more than the
+      // webhook grants; no_payment_required counts as paid, as it does there.
+      res.json(checkoutSessionStatusView(session));
     } catch (err: any) {
       console.error('Stripe Checkout Status Error:', err);
       res.status(400).json({ error: 'Unable to verify checkout session' });

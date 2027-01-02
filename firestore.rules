@@ -28,6 +28,14 @@ service cloud.firestore {
       allow delete: if isAdmin() || (isAuthenticated() && resource.data.user_id == request.auth.uid);
     }
 
+    // Stripe credit-grant records: written only by the server webhook via
+    // the service account (which bypasses rules). No client access — the
+    // exists:false precondition on these documents is the exactly-once
+    // guard against duplicate webhook deliveries double-granting credits.
+    match /stripe_credit_grants/{sessionId} {
+      allow read, write: if false;
+    }
+
     match /users/{userId} {
       allow read: if isOwner(userId) || isAdmin();
       allow create: if isOwner(userId) && request.resource.data.get('credits', 10) == 10 && !request.resource.data.keys().hasAny(['role']);
